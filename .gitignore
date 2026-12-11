@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+results/_boot.csv
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.synctex.gz

@@ -1,0 +1,37 @@
+== 1. HiGHS 20-point Pareto sweep
+  fuel-capped  slack=1.00 status=Optimal    risk=40.479 t= 1.35s
+  fuel-capped  slack=1.05 status=Optimal    risk=22.890 t= 1.55s
+  fuel-capped  slack=1.10 status=Optimal    risk=16.646 t=10.58s
+  fuel-capped  slack=1.15 status=Optimal    risk=11.915 t=60.71s
+  fuel-capped  slack=1.20 status=Optimal    risk= 9.700 t= 5.48s
+  fuel-capped  slack=1.30 status=Optimal    risk= 7.593 t=60.64s
+  fuel-capped  slack=1.40 status=Optimal    risk= 6.728 t=24.24s
+  fuel-capped  slack=1.60 status=Optimal    risk= 5.558 t= 2.10s
+  fuel-capped  slack=1.80 status=Optimal    risk= 4.429 t=29.04s
+  fuel-capped  slack=2.00 status=Optimal    risk= 3.399 t=60.65s
+  time-only    slack=1.00 status=Optimal    risk=12.458 t= 1.81s
+  time-only    slack=1.05 status=Optimal    risk= 9.184 t= 1.62s
+  time-only    slack=1.10 status=Optimal    risk= 8.757 t= 1.24s
+  time-only    slack=1.15 status=Optimal    risk= 8.388 t= 1.82s
+  time-only    slack=1.20 status=Optimal    risk= 8.024 t= 1.43s
+  time-only    slack=1.30 status=Optimal    risk= 7.339 t= 1.38s
+  time-only    slack=1.40 status=Optimal    risk= 6.713 t= 1.22s
+  time-only    slack=1.60 status=Optimal    risk= 5.558 t= 1.62s
+  time-only    slack=1.80 status=Optimal    risk= 4.429 t=15.67s
+  time-only    slack=2.00 status=Optimal    risk= 3.399 t=60.61s
+Pareto 20 pts: CBC 1897.3 s (5/20 >=295s), HiGHS 344.80 s (20/20 Optimal), Lagrangian 1.94 s; max |HiGHS-CBC| risk diff = 0.015625
+== 2. Bootstrap B=100 (time-only, HiGHS)
+  bootstrap 20/100 done (57.3s)
+  bootstrap 40/100 done (119.6s)
+  bootstrap 60/100 done (178.1s)
+  bootstrap 80/100 done (234.4s)
+  bootstrap 100/100 done (299.5s)
+bootstrap (100) in 299.5s: 56 distinct routes; risk reduction 79.2 +/- 0.6% (full-data opt 80.2%); regret mean 5.0%, median 4.9%, p95 10.7%, max 12.9%
+== 3. ETOPO1 bathymetry prior
+w_bathy=0.0 fuel-capped  risk= 54.21 red= 76.0% km=413 fuel=44.18
+w_bathy=0.0 time-only    risk= 44.85 red= 80.2% km=432 fuel=54.95
+w_bathy=0.3 fuel-capped  risk= 78.82 red= 45.2% km=385 fuel=44.15
+w_bathy=0.3 time-only    risk= 74.33 red= 48.4% km=490 fuel=70.70
+w_bathy=0.5 fuel-capped  risk= 77.06 red= 39.5% km=385 fuel=43.07
+w_bathy=0.5 time-only    risk= 76.99 red= 39.6% km=385 fuel=44.56
+re-rendered figures successfully

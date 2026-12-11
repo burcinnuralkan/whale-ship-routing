@@ -1,0 +1,201 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,graphicx,booktabs,cite,url,placeins}
+\graphicspath{{../results/}}
+
+\begin{document}
+
+\title{Whale-Aware Ship Routing and Speed Selection: A Constrained Shortest-Path Formulation for Blue Whale Collision Risk off Southern Sri Lanka}
+
+\author{\IEEEauthorblockN{Bur\c{c}innur Alkan}
+\IEEEauthorblockA{Department of Computer Engineering, Akdeniz University\\
+20230808009@ogr.akdeniz.edu.tr}}
+
+\maketitle
+
+\begin{abstract}
+Ship strikes threaten blue whales (\emph{Balaenoptera musculus}) south of Sri Lanka, where a busy east--west shipping lane crosses a whale hotspot. We cast joint route and speed selection for a single transit as a resource-constrained shortest-path problem on a geographic grid, assigning each directed edge and speed a relative lethal-strike risk index, cubic-law fuel consumption, and transit time. Using deduplicated OBIS and GBIF records ($1\,\text{km}$ spatial thinning, $n=114$), 5-fold cross-validated Gaussian kernel density estimation ($\sigma^*=0.10^\circ$), and an open-sea floor density ($\epsilon=0.02$), we compare exact mixed-integer linear programming (MILP; CBC and HiGHS), near-exact label-setting dynamic programming, and Lagrangian relaxation under a 20\% transit-time budget (8--20~kn, 18~kn baseline). On the observation-only surface, fuel-capped MILP cuts the risk index by 76.0\% via modest detouring (413~km, +11\%) and slow-steaming (10--16~kn), whereas time-only MILP cuts it by 80.2\% (+24.4\% fuel). Lagrangian relaxation computes a 20-point Pareto front in 1.94~s (at least $178\times$ faster than HiGHS and $978\times$ faster than CBC) with a 0.3\% bound gap in the time-only regime ($\kappa=1.2$), but degrades to 28.2\% primal excess when time and fuel bind jointly. Blending an ETOPO1 continental-slope prior lowers achievable reductions to 40--48\%, highlighting strong sensitivity to the spatial habitat prior.
+\end{abstract}
+
+\begin{IEEEkeywords}
+ship strike mitigation, constrained shortest path, mixed-integer linear programming, Lagrangian relaxation, dynamic programming, Pareto front, blue whale
+\end{IEEEkeywords}
+
+\section{Introduction}
+Collisions with vessels are a leading cause of death for large whales. South of Sri Lanka, the resident population of blue whales (\emph{Balaenoptera musculus indica}) overlaps with a main maritime trade route between Europe and East Asia \cite{devos2016}. Two operational levers can reduce lethal strikes: changing the route, or slowing down. Strike lethality grows steeply with speed \cite{vanderlaan2007}, while a detour costs distance, time, and fuel.
+
+This paper makes four contributions. (i) We formulate joint route and speed selection as a resource-constrained shortest-path problem (RCSP) with binary edge--speed variables under explicit time and fuel budgets, avoiding arbitrary weighting of incompatible units. (ii) We compare exact MILP (via CBC and HiGHS), a near-exact pseudo-polynomial label-setting dynamic programming (DP) algorithm, and a Lagrangian relaxation with Polyak subgradient updates and path-speed repair, documenting both tight single-constraint bounds and failure modes under joint constraints. (iii) We address presence-only effort bias via two-stage deduplication, $1\,\text{km}$ spatial thinning, cross-validated (CV) KDE bandwidth selection ($\sigma^*$), an open-sea floor density ($\epsilon$), and an ETOPO1 continental-slope prior. (iv) We evaluate data-source sensitivity, seasonal minimax robustness, $B=100$ bootstrap regret, $\{0.5\sigma^*,\sigma^*,2\sigma^*\}$ sensitivity, grid-resolution scaling, and 8- versus 16-neighbor connectivity. Code and data scripts are archived on GitHub.\footnote{\url{https://github.com/burcinnuralkan/whale-ship-routing}.}
+
+\section{Related Work}
+Marine spatial planning for ship-strike mitigation combines whale density surfaces with vessel traffic \cite{redfern2013,blondin2025}. Off southern Sri Lanka, Priyadarshana \emph{et al.} \cite{priyadarshana2016} and de Vos \emph{et al.} \cite{devos2016} showed that the International Maritime Organization (IMO) Dondra Head Traffic Separation Scheme (TSS) bisects prime blue whale habitat and proposed shifting the lane 15~nmi south, while Vanderlaan and Taggart \cite{vanderlaan2007} established the logistic speed--lethality curve across large whales. Multi-objective routing via $k$-least-cost paths was studied by Neyman and Crum \cite{neyman2026}, and maritime speed optimization under cubic fuel laws was surveyed by Fagerholt \emph{et al.} \cite{fagerholt2010} and Psaraftis and Kontovas \cite{psaraftis2013}. Algorithmically, the RCSP is weakly NP-hard \cite{irnich2005}, with classical Lagrangian dual algorithms due to Handler and Zang \cite{handler1980} and Fisher \cite{fisher1981}. For presence-only species data, Phillips \emph{et al.} \cite{phillips2009} showed that sample selection bias distorts habitat models unless countered by background or prior corrections.
+
+\section{Problem Formulation}
+Let $G=(N,E)$ be a directed graph whose nodes are sea cells of a $0.1^\circ$ grid ($\approx 11\,\text{km}$) and whose edges connect the eight neighbors; land cells are removed. Directed edge $e=(i,j)\in E$ has length $L_e$ (km) and whale density index $\rho_e\in[\epsilon,1]$ (mean of its end cells). Admissible speeds are $V=\{8,10,12,14,16,18,20\}$~kn, with $v_0=18$~kn as the baseline container-ship service speed.
+
+\textbf{Decision variables.} $x_{ev}\in\{0,1\}$ equals 1 if edge $e$ is traversed at speed $v\in V$.
+
+\textbf{Edge quantities.} Lethality is taken directly from the pooled large-whale logistic regression of Vanderlaan and Taggart \cite{vanderlaan2007} ($P(8.6)\approx 0.20$, $P(15)\approx 0.78$):
+\begin{equation}
+P(v)=\frac{1}{1+e^{\,4.89-0.41\,v}}.
+\end{equation}
+The relative lethal-strike risk index, transit time (h), and fuel consumption (t) on edge $e$ at speed $v$ are
+\begin{equation}
+r_{ev}=\rho_e L_e P(v),\quad t_{ev}=\frac{L_e}{1.852\,v},\quad f_{ev}=\frac{F_0}{24}\left(\frac{v}{v_{\text{des}}}\right)^3 t_{ev},
+\end{equation}
+where $F_0=225$~t/day at design speed $v_{\text{des}}=24$~kn is an assumed representative consumption for an 8,000-TEU container ship under the cubic power--speed law \cite{psaraftis2013}. Because $\rho_e$ is normalized to a peak-1 presence-only index and AIS vessel counts are absent, $\sum r_{ev} x_{ev}$ is a \emph{relative risk index} (arbitrary units, a.u.), not a strike probability or expected whale mortality count.
+
+\textbf{Optimization problem.}
+\begin{align}
+\min_x\ & \sum_{e,v} r_{ev}\,x_{ev} \label{eq:obj}\\
+\text{s.t. } & \sum_{v}\!\!\sum_{e\in\delta^+(i)}\!\!x_{ev}-\sum_{v}\!\!\sum_{e\in\delta^-(i)}\!\!x_{ev}=d_i\quad \forall i\in N \label{eq:flow}\\
+& \sum_{v}x_{ev}\le 1\quad \forall e\in E \label{eq:one}\\
+& \sum_{e,v}t_{ev}\,x_{ev}\le T_{\max}\label{eq:time}\\
+& \sum_{e,v}f_{ev}\,x_{ev}\le F_{\max}\quad (\text{fuel-capped regime})\label{eq:fuel}\\
+& x_{ev}\in\{0,1\},
+\end{align}
+with flow supply $d_A=1$, $d_B=-1$, and $d_i=0$ otherwise, plus $\sum_{v,e\in\delta^-(i)}x_{ev}\le 1$ for $i\neq A$ to forbid cycles. Without \eqref{eq:time}--\eqref{eq:fuel}, the problem reduces to a standard shortest path; with them, it is a 0--1 integer linear program and a weakly NP-hard RCSP \cite{irnich2005}. We set $T_{\max}=\kappa\,T_{\text{short}}$ ($\kappa=1.2$ in the main experiment, giving $T_{\max}=1.2\times 11.174\,\text{h}=13.409\,\text{h}$) and $F_{\max}=F_{\text{short}}$, where $T_{\text{short}}$ and $F_{\text{short}}$ are the time and fuel of the shortest route at $v_0=18$~kn.
+
+\section{Method}
+\textbf{Exact MILP.} Problem \eqref{eq:obj}--\eqref{eq:fuel} is modeled in PuLP \cite{mitchell2011} and solved with CBC \cite{forrest2005} and HiGHS \cite{huangfu2018} (relative MIP gap $10^{-4}$).
+
+\textbf{Lagrangian relaxation and speed repair.} Dualizing \eqref{eq:time} and \eqref{eq:fuel} with multipliers $\mu_t,\mu_f\ge 0$ yields
+\begin{equation}
+\begin{aligned}
+L(\mu_t,\mu_f)=\min_{\text{paths}}\sum_{e,v}(r_{ev}&+\mu_t t_{ev}+\mu_f f_{ev})x_{ev}\\
+&-\mu_t T_{\max}-\mu_f F_{\max},
+\end{aligned}
+\end{equation}
+which collapses to a simple shortest-path subproblem solved by Dijkstra's algorithm. For any $\mu_t,\mu_f\ge 0$, $L(\mu_t,\mu_f)$ is a valid dual lower bound (LB) on the optimal risk index. We maximize $L(\mu_t,\mu_f)$ via projected subgradient ascent with Polyak step sizes (150 iterations), followed by bisection on $\mu_t$. For every distinct path encountered, \texttt{speed\_dp} re-optimizes speeds along that fixed path via a 1D time-constrained multiple-choice knapsack DP (discretizing time into integer steps $b$ of $\Delta t=0.002$~h and rounding edge times up so time feasibility is guaranteed). Because \texttt{speed\_dp} enforces only the time budget explicitly, in the two-constraint fuel-capped regime it acts as a \emph{heuristic repair} that iteratively doubles the fuel penalty $\mu_f$ until $f\le F_{\max}$.
+
+\textbf{Near-exact label-setting DP.} For the single-constraint time-only regime \eqref{eq:obj}--\eqref{eq:time}, we also implement a pseudo-polynomial label-setting DP over discrete time steps $b\in\{0,\dots,\lfloor T_{\max}/\Delta t\rfloor\}$ ($\Delta t=0.002$~h). Over a $\sim$40-edge route, rounding edge times up by at most $\Delta t$ accumulates to at most $\approx 0.08$~h ($\approx 0.6\%$ of $T_{\max}$), making the DP \emph{near-exact} (strictly feasible, within rounding of the continuous-time MILP optimum).
+
+\textbf{Robust minimax variant.} Given seasonal density scenarios $k=1,\dots,K$ with $\rho^{(k)}$, we solve $\min z$ subject to $z\ge \sum_{e,v} r^{(k)}_{ev}x_{ev}$ for all $k$ alongside \eqref{eq:flow}--\eqref{eq:time}.
+
+\section{Experimental Setup}
+\textbf{Region and transit.} Bounding box $5.0$--$7.2^\circ$N, $79.4$--$82.4^\circ$E; $A=(6.5^\circ\text{N},79.5^\circ\text{E})$, $B=(6.9^\circ\text{N},82.2^\circ\text{E})$; $0.1^\circ$ grid ($23\times 31$) with 496 sea nodes, 3,592 directed edges, and 25,144 binary variables.
+
+\textbf{Data and bias mitigation.} We retrieve 102 OBIS \cite{obis} and 171 GBIF \cite{gbif} blue whale occurrences in the box (the retrieved snapshot is archived in the repository for reproducibility). To remove cross-archive overlap between OBIS and GBIF, we apply a two-stage deduplication: first keeping one record per $(0.01^\circ\text{ lat}, 0.01^\circ\text{ lon}, \text{year}, \text{month})$ key ($134$ records), and second applying $0.01^\circ\times 0.01^\circ$ ($\approx 1.1\,\text{km}\times 1.1\,\text{km}$) spatial thinning across all dates to obtain $n=114$ unique cells. Using 5-fold cross-validation (CV) with scikit-learn \texttt{KernelDensity} \cite{pedregosa2011}, the optimal Gaussian KDE bandwidth is $\sigma^*=0.10^\circ$ ($1.0$ grid cell). After peak normalization, we enforce an open-sea floor $\epsilon=0.02$ so unobserved cells never carry zero risk. In seasonal, sensitivity, and bathymetry analyses, total density mass is fixed for cross-scenario comparability. To test sensitivity to an alternative habitat assumption, we build a continental-slope prior ($|\nabla\text{depth}|$) from NOAA ETOPO1 Bedrock bathymetry \cite{amante2009} (stride-2 subsampled to $2'\approx 3.7\,\text{km}$ via PacIOOS ERDDAP, used instead of GEBCO whose WCS server timed out) and blend it at weight $w_{\text{bathy}}\in\{0,0.3,0.5\}$.
+
+\textbf{Baselines.} (a) Shortest route at 18~kn; (b) 5-waypoint IMO ``Off Dondra Head'' Eastbound TSS ($5^\circ42.5'\text{N}$, $80^\circ25'$--$45'\text{E}$ with approaches) at 18~kn, using approximate coordinates from secondary literature \cite{priyadarshana2016} because authoritative corner polygons in \emph{IMO Ships' Routeing} and \emph{Admiralty Chart 3265} are not freely accessible online; (c) speed-only optimization along the shortest route; (d) route-only optimization at 18~kn.
+
+\textbf{Hardware and software.} Experiments ran on an Apple Silicon laptop CPU with Python 3.13, NumPy, SciPy, scikit-learn 1.8.0 \cite{pedregosa2011}, PuLP 3.3.2 \cite{mitchell2011}, CBC \cite{forrest2005}, and HiGHS \cite{huangfu2018}.
+
+\section{Results and Discussion}
+\subsection{Main experiment: fuel-capped vs.\ time-only regimes}
+Table~\ref{tab:main} and Fig.~\ref{fig:ga} summarize the results. The shortest coastal route carries relative risk index 40.48 ($11.174\,\text{h}$, $44.19\,\text{t}$ fuel); the 5-waypoint IMO Dondra Head TSS cuts the index by 36.7\% (to 25.60) by passing slightly offshore of the coastal peak. Under the \textbf{fuel-capped} regime ($F_{\max}=44.19\,\text{t}$), any detour at 18~kn exceeds $F_{\max}$ so route-only yields no feasible improvement beyond the baseline shortest path (40.48), whereas joint MILP cuts the risk index by \textbf{76.0\%} (to 9.70) via a 413~km route (+11\% detour over the 373~km shortest path) combined with slow-steaming to 10--16~kn in high-density segments while cruising at 18~kn elsewhere. Speed-only takes $13.407\,\text{h}$ (rounded to $13.41\,\text{h}$), strictly satisfying $T_{\max}=13.409\,\text{h}$.
+
+\begin{table*}[t]
+\caption{Main results ($\kappa=1.2$, $n=114$ thinned OBIS+GBIF, $\sigma^*=0.10^\circ$, $\epsilon=0.02$)}\label{tab:main}
+\centering\small
+\begin{tabular}{llrrrrr}
+\toprule
+Regime & Method & Risk & Red.\% & Fuel t & Time h & Solve s\\
+\midrule
+Fuel-capped & Shortest, 18 kn & 40.48 & 0.0 & 44.19 & 11.17 & 0.00\\
+            & IMO Dondra TSS, 18 kn & 25.60 & 36.7 & 47.16 & 11.92 & 0.00\\
+            & Speed only & 12.43 & 69.3 & 43.56 & 13.41 & 1.10\\
+            & Route only (18 kn) & \multicolumn{2}{c}{no improvement$^\dagger$} & -- & -- & 0.16\\
+            & Joint MILP (CBC) & \textbf{9.70} & \textbf{76.0} & 44.18 & 13.40 & 8.18\\
+            & Lagrangian (LB 7.47) & 12.44 & 69.3 & 43.86 & 13.37 & 0.20\\
+\midrule
+Time-only   & Speed only & 12.43 & 69.3 & 43.56 & 13.41 & 0.04\\
+            & Route only (18 kn) & 8.77 & 78.3 & 52.00 & 13.15 & 0.28\\
+            & Joint MILP (CBC) & \textbf{8.02} & \textbf{80.2} & 54.95 & 13.40 & 4.16\\
+            & Lagrangian (LB 8.00) & 8.03 & 80.2 & 55.08 & 13.38 & 0.06\\
+            & Label-setting DP & 8.03 & 80.2 & 55.08 & 13.38 & 4.82\\
+\bottomrule
+\multicolumn{7}{l}{\footnotesize $^\dagger$No 18~kn detour improves on the shortest path while satisfying $F_{\max}$ (only the baseline 40.48 is feasible).}
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{graphical_abstract.png}
+\caption{Blue whale density (thinned OBIS+GBIF, $\sigma^*=0.10^\circ$, $\epsilon=0.02$), baseline and optimized routes colored by speed (left), and risk--time Pareto fronts (right).}\label{fig:ga}
+\end{figure*}
+
+When the fuel cap is removed (\textbf{time-only} regime), the joint MILP cuts the risk index by \textbf{80.2\%} (to 8.02) along a 432~km route (+16\% detour), consuming $54.95\,\text{t}$ of fuel (+24.4\%) and slowing to 10--12~kn inside the residual hotspot while running at 20~kn elsewhere. Fig.~\ref{fig:pareto} (right) maps this risk--fuel trade-off at $\kappa=1.2$.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_pareto.png}
+\caption{Risk--fuel trade-off at $\kappa=1.2$ (time-budgeted MILP across fuel caps $0.9F_{\max}$--$1.7F_{\max}$).}\label{fig:pareto}
+\end{figure}
+
+\subsection{Solver comparison, Lagrangian failure mode, and scaling}
+Table~\ref{tab:main} exposes a sharp contrast in Lagrangian performance between the two regimes. In the single-constraint \textbf{time-only} regime ($\kappa=1.2$), Lagrangian matches near-exact DP at 8.03 (within 0.1\% of MILP's 8.02) with a tight dual lower bound of 8.00 (0.3\% gap) in 0.06~s. By contrast, in the two-constraint \textbf{fuel-capped} regime ($\kappa=1.2$), Lagrangian stalls at 12.44—no better than the fixed-route speed-only baseline (12.43), \textbf{28.2\% worse} than the MILP optimum (9.70), and with a \textbf{23.0\%} lower-bound gap to the optimum (LB 7.47 vs.\ 9.70, and 40.0\% primal-to-LB gap). Two mechanisms cause this degradation: (i) dualizing two simultaneously binding knapsack constraints introduces a larger non-convex duality gap, and (ii) \texttt{speed\_dp} repairs only time directly while pricing fuel heuristically via $\mu_f$, failing to recover the joint detour-plus-slow-down trade-off.
+
+Across the 20-point Pareto sweep ($\kappa\in[1.0,2.0]$ in both regimes, MIP gap $10^{-4}$), CBC takes 1,897.3~s total and hits its 300~s limit on 5/20 instances (returning feasible incumbents). Re-running the same 20 instances with \textbf{HiGHS} (60~s limit) cuts total MILP time $5.5\times$ to 344.8~s (16/20 solved strictly below 60~s, 4/20 hitting the 60~s limit, and improving the fuel-capped $\kappa=1.15$ incumbent from 11.931 to 11.915). Because both solvers hit time limits on a few points, the reported MILP Pareto benchmark includes best feasible incumbents there. Lagrangian solves all 20 points in \textbf{1.94~s} (at least $178\times$ faster than HiGHS and $978\times$ faster than CBC, noting the solver time-limit dependence), with an estimated mean primal excess of 4.9\% (max 28.3\%) and a mean LB gap of 4.5\% (max 23.0\%) relative to those MILP solutions—demonstrating that mean gap statistics hide severe worst-case degradation when both budgets bind.
+
+On grid-resolution scaling (Fig.~\ref{fig:scale}) from $0.2^\circ$ (6,258 variables) to $0.05^\circ$ (101,612 variables) in the time-only regime, CBC grows from 1.06~s to 16.54~s and near-exact DP from 1.50~s to 576.6~s, while Lagrangian stays under 0.29~s with a 0.09\% LB gap. To quantify grid zig-zag bias, we also compare the 8-neighbor graph (3,592 edges) against a 16-neighbor graph adding knight moves (6,816 edges, averaging density over traversed cells). Knight moves shorten the 18~kn shortest path by 1.1\% ($372.5\to 368.5\,\text{km}$; baseline index $40.48\to 40.41$). In the fuel-capped regime, MILP drops from 9.70 (76.0\%, 8.11~s) to 8.86 (78.1\%, 31.14~s), and Lagrangian improves markedly to 8.96 (LB 8.73, 0.18~s); in the time-only regime, MILP shifts from 8.02 (80.2\%, 4.27~s) to 7.81 (80.7\%, 428.4~km, 3.98~s), matched by Lagrangian (7.81, LB 7.81, 0.11~s).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_scaling.png}
+\caption{Solve time versus number of binary variables $|E|\cdot|V|$ across grid resolutions ($0.2^\circ, 0.1^\circ, 0.05^\circ$).}\label{fig:scale}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_robust.png}
+\caption{Seasonal and 25 bootstrap routes (top-left), cross-season risk under constant-mass normalization (top-right), and risk-reduction sensitivity across $\{0.5\sigma^*,\sigma^*,2\sigma^*\}$ and $\kappa$ for fuel-capped (bottom-left) and time-only (bottom-right).}\label{fig:rob}
+\end{figure*}
+
+\subsection{Robustness, CV-bandwidth sensitivity, and bathymetry prior}
+Spatial thinning keeps 52 OBIS records vs.\ 114 OBIS+GBIF records; risk-index reductions remain consistent (68.7\% vs.\ 76.0\% fuel-capped; 80.3\% vs.\ 80.2\% time-only).
+
+\textbf{Seasonal minimax.} Splitting records into Nov--Jan ($n=44$) and Feb--Apr ($n=57$) under constant-mass normalization (hence on a different numerical scale from Table~\ref{tab:main}'s peak-normalized 40.48) reveals a modest cross-season penalty: the Nov--Jan optimum achieves 40.46 in Nov--Jan and 45.78 in Feb--Apr (+13.2\%), whereas the Feb--Apr optimum achieves 40.82 in Feb--Apr and 46.12 in Nov--Jan (+13.0\%). The \textbf{minimax robust route} (438~km, +18\% distance) lowers worst-case risk to \textbf{41.94} (41.90 in Nov--Jan, 41.94 in Feb--Apr; vs.\ 234.33/230.50 on the 373~km shortest route), trimming worst-case cross-season risk by 8--9\% at 3--4\% own-season cost (+3.6\% and +2.7\%).
+
+\textbf{Bootstrap ($B=100$).} Defining percentage regret for resample $m$ relative to the full-data time-only optimum $x^*$ as $\text{Regret}(m) = 100\,(R_{\text{full}}(x^{(m)})-R_{\text{full}}(x^*))/R_{\text{full}}(x^*)$, 100 resamples solved with HiGHS MILP produce \textbf{56 distinct routes}, with mean regret 5.0\% (median 4.9\%, 95th percentile 10.7\%, max 12.9\%) and corresponding risk-index reductions of $79.2\pm 0.6\%$ (full-data optimum 80.2\%; the 12.9\% max regret corresponds to 77.6\% reduction, as normalizing against the high baseline 40.48 compresses percentage differences). Thus, route geometry varies noticeably across resamples while risk-index reductions remain comparatively narrow.
+
+\textbf{Bandwidth sensitivity and bathymetry prior.} Table~\ref{tab:sens} and Fig.~\ref{fig:rob} report sensitivity across $\{0.5\sigma^*,\sigma^*,2\sigma^*\}$; note that $\sigma^*=0.10^\circ$ equals 1.0 grid cell, so $0.5\sigma^*=0.05^\circ$ represents sub-cell smoothing (0.5 cells). Fuel-capped reductions vary from 77.3\% ($0.5\sigma^*$) to 64.7\% ($2\sigma^*$) at $\kappa=1.2$, while time-only stays between 77.5\% and 81.9\%. More critically, blending the ETOPO1 ($2'\approx 3.7\,\text{km}$) continental-slope prior (Fig.~\ref{fig:bathy}) exposes strong sensitivity to the spatial habitat prior: because the continental slope rings the entire southern coast rather than only Mirissa, at $w_{\text{bathy}}=0.3$ achievable reduction drops from 76.0\% to \textbf{45.2\%} (fuel-capped, 385~km) and from 80.2\% to \textbf{48.4\%} (time-only, 490~km), and at $w_{\text{bathy}}=0.5$ both converge to \textbf{39.5--39.6\%} along a 385~km slow-steaming route. Because the slope prior is itself an assumption, this test cannot discriminate which density surface is closer to truth.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_bathy.png}
+\caption{ETOPO1 continental-slope prior (top) and blended density ($w_{\text{bathy}}=0.3$) with optimal routes (bottom).}\label{fig:bathy}
+\end{figure}
+
+\begin{table}[t]
+\caption{Risk reduction (\%) across CV bandwidths $\{0.5\sigma^*,\sigma^*,2\sigma^*\}$ and time slack $\kappa$}\label{tab:sens}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc|ccc}
+\toprule
+& \multicolumn{3}{c|}{Fuel-capped} & \multicolumn{3}{c}{Time-only}\\
+Bandwidth & $\kappa=1.1$ & $1.2$ & $1.4$ & $\kappa=1.1$ & $1.2$ & $1.4$\\
+\midrule
+$0.5\sigma^*$ ($0.05^\circ$, sub-cell) & 72.9 & 77.3 & 81.3 & 75.3 & 77.5 & 81.3\\
+$\sigma^*$ ($0.10^\circ$, 1.0 cell)    & 58.9 & 76.0 & 83.4 & 78.4 & 80.2 & 83.4\\
+$2\sigma^*$ ($0.20^\circ$, 2.0 cells)  & 50.0 & 64.7 & 78.1 & 69.5 & 81.9 & 86.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion and Limitations}
+Under our presence-only KDE model, joint route and speed optimization cuts the relative lethal-strike risk index by a model-conditional 76.0\% without extra fuel (at +20\% transit time) and by 80.2\% when fuel is unconstrained (+24.4\% fuel); however, adding an ETOPO1 continental-slope prior lowers these reductions to 40--48\%, showing strong dependence on the assumed spatial habitat surface. Lagrangian relaxation computes Pareto fronts two to three orders of magnitude faster than MILP (1.94~s vs.\ 344.8~s in HiGHS and 1,897.3~s in CBC) and provides a tight dual lower bound in the single-constraint time-only regime (0.3\% gap at $\kappa=1.2$), but its performance degrades substantially when time and fuel budgets bind jointly (28.2\% primal excess and 23.0\% bound gap at $\kappa=1.2$).
+
+\textbf{Limitations.} (i) \emph{Regional observation effort bias:} Although $1\,\text{km}$ spatial thinning removes local tour-boat point stacking, it cannot correct regional effort bias across tens of kilometers (grid cells are $\approx 11\,\text{km}$); blending an ETOPO1 ($2'\approx 3.7\,\text{km}$, used instead of unavailable GEBCO) slope prior cuts achievable reductions to 40--48\%. Target-group background weighting \cite{phillips2009} or systematic transect surveys remain necessary. (ii) \emph{Simplified physics and data:} The lethality curve \cite{vanderlaan2007} is pooled across all large whale species from limited strike records rather than blue-whale-specific and ignores speed-dependent encounter avoidance; the cubic fuel model omits weather and currents. (iii) \emph{Discretization, baselines, and scope:} 8-neighbor routing introduces a minor ($\approx 1.1\%$) zig-zag path-length bias relative to 16-neighbor connectivity; the IMO TSS baseline relies on approximate secondary-source coordinates rather than official \emph{Admiralty Chart 3265} polygons; regional AIS traffic density was unavailable; and fleet-level scheduling and acceleration dynamics are omitted.
+
+\FloatBarrier
+\begin{thebibliography}{00}
+\bibitem{devos2016} A. de Vos, R. L. Brownell Jr., B. R. Tershy, and D. A. Croll, ``Anthropogenic threats and conservation needs of blue whales, \emph{Balaenoptera musculus indica}, around Sri Lanka,'' \emph{Journal of Marine Biology}, art. 8420846, 2016, doi: 10.1155/2016/8420846.
+\bibitem{vanderlaan2007} A. S. M. Vanderlaan and C. T. Taggart, ``Vessel collisions with whales: The probability of lethal injury based on vessel speed,'' \emph{Marine Mammal Science}, vol. 23, no. 1, pp. 144--156, 2007.
+\bibitem{redfern2013} J. V. Redfern \emph{et al.}, ``Assessing the risk of ships striking large whales in marine spatial planning,'' \emph{Conservation Biology}, vol. 27, no. 2, pp. 292--302, 2013, doi: 10.1111/cobi.12029.
+\bibitem{blondin2025} H. E. Blondin \emph{et al.}, ``Vessel strike encounter risk model informs mortality risk for endangered North Atlantic right whales along the United States east coast,'' \emph{Scientific Reports}, vol. 15, art. 736, 2025, doi: 10.1038/s41598-024-84886-z.
+\bibitem{priyadarshana2016} T. Priyadarshana \emph{et al.}, ``Distribution patterns of blue whale (\emph{Balaenoptera musculus}) and shipping off southern Sri Lanka,'' \emph{Regional Studies in Marine Science}, vol. 3, pp. 181--188, 2016, doi: 10.1016/j.rsma.2015.08.002.
+\bibitem{neyman2026} L. Neyman and N. Crum, ``Reducing whale--vessel strikes through multiobjective vessel traffic routing,'' \emph{Conservation Biology}, 2026, doi: 10.1111/cobi.70388.
+\bibitem{fagerholt2010} K. Fagerholt, G. Laporte, and I. Norstad, ``Reducing fuel emissions by optimizing speed on shipping routes,'' \emph{Journal of the Operational Research Society}, vol. 61, no. 3, pp. 523--529, 2010, doi: 10.1057/jors.2009.77.
+\bibitem{psaraftis2013} H. N. Psaraftis and C. A. Kontovas, ``Speed models for energy-efficient maritime transportation: A taxonomy and survey,'' \emph{Transportation Research Part C: Emerging Technologies}, vol. 26, pp. 331--351, 2013, doi: 10.1016/j.trc.2012.09.012.
+\bibitem{irnich2005} S. Irnich and G. Desaulniers, ``Shortest path problems with resource constraints,'' in \emph{Column Generation}, G. Desaulniers, J. Desrosiers, and M. M. Solomon, Eds. Boston, MA: Springer, 2005, pp. 33--65, doi: 10.1007/0-387-25486-2\_2.
+\bibitem{handler1980} G. Y. Handler and I. Zang, ``A dual algorithm for the constrained shortest path problem,'' \emph{Networks}, vol. 10, no. 4, pp. 293--309, 1980.
+\bibitem{fisher1981} M. L. Fisher, ``The Lagrangian relaxation method for solving integer programming problems,'' \emph{Management Science}, vol. 27, no. 1, pp. 1--18, 1981, doi: 10.1287/mnsc.27.1.1.
+\bibitem{phillips2009} S. J. Phillips \emph{et al.}, ``Sample selection bias and presence-only distribution models: Implications for background and pseudo-absence data,'' \emph{Ecological Applications}, vol. 19, no. 1, pp. 181--197, 2009, doi: 10.1890/07-2153.1.
+\bibitem{mitchell2011} S. Mitchell, M. O'Sullivan, and I. Dunning, ``PuLP: A linear programming toolkit for Python,'' Dept. Eng. Sci., Univ. of Auckland, 2011.
+\bibitem{forrest2005} J. Forrest and R. Lougee-Heimer, ``CBC user guide,'' in \emph{Emerging Theory, Methods, and Applications}, INFORMS, 2005, pp. 257--277.
+\bibitem{huangfu2018} Q. Huangfu and J. A. J. Hall, ``Parallelizing the dual revised simplex method,'' \emph{Mathematical Programming Computation}, vol. 10, pp. 119--142, 2018, doi: 10.1007/s12532-017-0130-5.
+\bibitem{obis} OBIS, ``Ocean Biodiversity Information System,'' Intergovernmental Oceanographic Commission of UNESCO, \url{https://obis.org} (accessed Dec. 2026).
+\bibitem{gbif} GBIF, ``GBIF Occurrence Search API (\emph{Balaenoptera musculus}),'' Global Biodiversity Information Facility, \url{https://api.gbif.org/v1/occurrence/search} (accessed Dec. 2026).
+\bibitem{pedregosa2011} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{Journal of Machine Learning Research}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{amante2009} C. Amante and B. W. Eakins, ``ETOPO1 1 arc-minute global relief model: Procedures, data sources and analysis,'' NOAA Tech. Memo. NESDIS NGDC-24, 2009, doi: 10.7289/V5C8276M.
+\end{thebibliography}
+
+\end{document}
